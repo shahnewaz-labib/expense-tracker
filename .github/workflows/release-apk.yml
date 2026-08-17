@@ -1,0 +1,83 @@
+name: Build & Release APK
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+env:
+  # v0 milestone; every master push is a patch on top of it (v0.1.<n>).
+  # Set to "1.0" when v1 actually ships.
+  MILESTONE: "0.1"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Download ONNX model from HuggingFace
+        run: |
+          mkdir -p assets/model
+          curl -L https://huggingface.co/ssgalib/expense-tracker-gemma/resolve/main/model.onnx \
+            -o assets/model/model.onnx
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Run unit & widget tests
+        run: flutter test
+
+      - name: Compute version
+        id: version
+        run: |
+          # Patch = total commit count -> each push is a unique, monotonically
+          # increasing release: v0.1.<n>. versionCode = same number (safe on Android).
+          PATCH=$(git rev-list --count HEAD)
+          VERSION_NAME="${MILESTONE}.${PATCH}"
+          VERSION_CODE="${PATCH}"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "release_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Build release APK
+        run: flutter build apk --release --build-name ${{ steps.version.outputs.version_name }} --build-number ${{ steps.version.outputs.version_code }}
+
+      - name: Locate APK
+        id: apk
+        run: |
+          APK_PATH=$(find build/app/outputs/flutter-apk -name '*.apk' | head -n 1)
+          echo "apk_path=${APK_PATH}" >> "$GITHUB_OUTPUT"
+          ls -lh "${APK_PATH}"
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: ${{ steps.version.outputs.release_name }}
+          body: |
+            Automated APK build from commit `${{ github.sha }}`.
+            Version: ${{ steps.version.outputs.version_name }} (build ${{ steps.version.outputs.version_code }})
+          files: ${{ steps.apk.outputs.apk_path }}
+          fail_on_unmatched_files: true

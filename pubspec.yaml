@@ -1,7 +1,7 @@
 name: tracker
 description: "Offline expense tracker with on-device speech + Gemma3 parsing."
 publish_to: 'none'
-version: 1.0.0+1
+version: 0.1.1+1
 
 environment:
   sdk: ^3.13.0
